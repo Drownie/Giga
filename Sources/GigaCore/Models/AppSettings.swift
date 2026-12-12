@@ -30,12 +30,17 @@ public struct HotkeyBinding: Codable, Sendable, Equatable {
 }
 
 public struct AppSettings: Codable, Sendable, Equatable {
+    public static let defaultWhisperModelID = "large-v3-turbo-q8_0"
+
     public var isRecordingUtilityEnabled: Bool
     public var startStopShortcut: HotkeyBinding
     public var pauseResumeShortcut: HotkeyBinding
     public var captureMicrophone: Bool
     public var captureSystemAudio: Bool
     public var preferredMicrophoneUID: String?
+    public var selectedWhisperModelID: String
+    public var transcriptionLanguageMode: TranscriptionLanguageMode
+    public var transcriptionStrategy: TranscriptionStrategy
 
     public static let `default` = AppSettings(
         isRecordingUtilityEnabled: true,
@@ -43,7 +48,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         pauseResumeShortcut: .defaultPauseResume,
         captureMicrophone: true,
         captureSystemAudio: true,
-        preferredMicrophoneUID: nil
+        preferredMicrophoneUID: nil,
+        selectedWhisperModelID: defaultWhisperModelID,
+        transcriptionLanguageMode: .auto,
+        transcriptionStrategy: .defaultStrategy
     )
 
     public init(
@@ -52,7 +60,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         pauseResumeShortcut: HotkeyBinding = .defaultPauseResume,
         captureMicrophone: Bool = true,
         captureSystemAudio: Bool = true,
-        preferredMicrophoneUID: String? = nil
+        preferredMicrophoneUID: String? = nil,
+        selectedWhisperModelID: String = AppSettings.defaultWhisperModelID,
+        transcriptionLanguageMode: TranscriptionLanguageMode = .auto,
+        transcriptionStrategy: TranscriptionStrategy = .defaultStrategy
     ) {
         self.isRecordingUtilityEnabled = isRecordingUtilityEnabled
         self.startStopShortcut = startStopShortcut
@@ -60,6 +71,22 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.captureMicrophone = captureMicrophone
         self.captureSystemAudio = captureSystemAudio
         self.preferredMicrophoneUID = preferredMicrophoneUID
+        self.selectedWhisperModelID = selectedWhisperModelID
+        self.transcriptionLanguageMode = transcriptionLanguageMode
+        self.transcriptionStrategy = transcriptionStrategy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.isRecordingUtilityEnabled = try container.decodeIfPresent(Bool.self, forKey: .isRecordingUtilityEnabled) ?? true
+        self.startStopShortcut = try container.decodeIfPresent(HotkeyBinding.self, forKey: .startStopShortcut) ?? .defaultStartStop
+        self.pauseResumeShortcut = try container.decodeIfPresent(HotkeyBinding.self, forKey: .pauseResumeShortcut) ?? .defaultPauseResume
+        self.captureMicrophone = try container.decodeIfPresent(Bool.self, forKey: .captureMicrophone) ?? true
+        self.captureSystemAudio = try container.decodeIfPresent(Bool.self, forKey: .captureSystemAudio) ?? true
+        self.preferredMicrophoneUID = try container.decodeIfPresent(String.self, forKey: .preferredMicrophoneUID)
+        self.selectedWhisperModelID = try container.decodeIfPresent(String.self, forKey: .selectedWhisperModelID) ?? Self.defaultWhisperModelID
+        self.transcriptionLanguageMode = try container.decodeIfPresent(TranscriptionLanguageMode.self, forKey: .transcriptionLanguageMode) ?? .auto
+        self.transcriptionStrategy = try container.decodeIfPresent(TranscriptionStrategy.self, forKey: .transcriptionStrategy) ?? .defaultStrategy
     }
 }
 

@@ -1,9 +1,11 @@
 import AppKit
+import Combine
 import Foundation
 import UniformTypeIdentifiers
 
 import GigaCapture
 import GigaCore
+import GigaTranscription
 
 public enum GigaTab: String, CaseIterable, Identifiable {
     case recording = "Recording"
@@ -56,10 +58,17 @@ public final class AppCoordinator: ObservableObject {
     @Published public private(set) var microphonePermission: AudioPermissions.Status = .notDetermined
     @Published public private(set) var startStopShortcutStatus: ShortcutRegistrationStatus = .disabled
     @Published public private(set) var pauseResumeShortcutStatus: ShortcutRegistrationStatus = .disabled
+    @Published public private(set) var transcriptionStates: [UUID: TranscriptionJobState] = [:]
+    @Published public private(set) var transcripts: [UUID: TranscriptDocument] = [:]
+    @Published public private(set) var installedModelIDs: Set<String> = []
+    @Published public private(set) var modelDownloadProgress: [String: Double] = [:]
+    @Published public private(set) var modelErrors: [String: String] = [:]
     @Published public var settings: AppSettings
 
     public let store: RecordingStore
     public let playback: AudioPlaybackController
+    public let modelManager: ModelManager
+    public let transcriptionService: TranscriptionService
 
     private let settingsStore: SettingsStore
     private let importer: AudioImporter
@@ -71,23 +80,28 @@ public final class AppCoordinator: ObservableObject {
     private var elapsedTimer: Timer?
     private var openWindowHandler: (() -> Void)?
     private var areShortcutsSuspended = false
+    private var cancellables: Set<AnyCancellable> = []
 
     public init(
         store: RecordingStore = RecordingStore(),
-        settingsStore: SettingsStore = SettingsStore()
+        settingsStore: SettingsStore = SettingsStore(),
+        modelManager: ModelManager = ModelManager()
     ) {
         self.store = store
         self.settingsStore = settingsStore
+        self.modelManager = modelManager
         self.importer = AudioImporter(store: store)
         self.exporter = RecordingExporter(store: store)
         self.recoveryService = CrashRecoveryService(store: store)
         self.recorder = AudioRecorderEngine(store: store)
         self.playback = AudioPlaybackController(store: store)
+        self.transcriptionService = TranscriptionService(store: store, modelManager: modelManager)
         self.shortcutManager = GlobalShortcutManager()
         self.settings = settingsStore.load()
 
         wireCallbacks()
         refreshEnvironmentState()
+        refreshInstalledModels()
         runStartupCrashRecovery()
         reloadRecordings()
         applyShortcuts()
@@ -322,6 +336,8 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func deleteRecording(id: UUID) {
+        transcriptionService.cancel(recordingID: id)
+        transcripts.removeValue(forKey: id)
         if playback.loadedRecordingID == id {
             playback.stop()
         }
@@ -330,6 +346,137 @@ public final class AppCoordinator: ObservableObject {
             reloadRecordings()
         } catch {
             addBanner(ActiveBannerAlert(id: "delete_error", severity: .error, message: error.localizedDescription))
+        }
+    }
+
+    public func refreshInstalledModels() {
+        installedModelIDs = Set(ModelCatalog.allModels.filter { modelManager.isInstalled($0) }.map(\.id))
+    }
+
+    public func areRequiredTranscriptionModelsInstalled() -> Bool {
+        guard let selectedSpec = ModelCatalog.spec(for: settings.selectedWhisperModelID),
+              installedModelIDs.contains(selectedSpec.id) else {
+            return false
+        }
+        if settings.transcriptionStrategy != .standard {
+            return installedModelIDs.contains(ModelCatalog.sileroVADv6_2_0.id)
+        }
+        return true
+    }
+
+    public func startTranscription(for record: RecordingRecord, languageMode: TranscriptionLanguageMode? = nil) {
+        let mode = languageMode ?? settings.transcriptionLanguageMode
+        if areRequiredTranscriptionModelsInstalled() {
+            transcriptionService.enqueue(
+                record: record,
+                modelID: settings.selectedWhisperModelID,
+                languageMode: mode,
+                strategy: settings.transcriptionStrategy
+            )
+            return
+        }
+
+        Task {
+            if let modelSpec = ModelCatalog.spec(for: settings.selectedWhisperModelID),
+               !installedModelIDs.contains(modelSpec.id) {
+                let ok = await downloadModelSync(modelSpec)
+                guard ok else { return }
+            }
+            if settings.transcriptionStrategy != .standard,
+               !installedModelIDs.contains(ModelCatalog.sileroVADv6_2_0.id) {
+                let ok = await downloadModelSync(ModelCatalog.sileroVADv6_2_0)
+                guard ok else { return }
+            }
+            transcriptionService.enqueue(
+                record: record,
+                modelID: settings.selectedWhisperModelID,
+                languageMode: mode,
+                strategy: settings.transcriptionStrategy
+            )
+        }
+    }
+
+    public func cancelTranscription(for id: UUID) {
+        transcriptionService.cancel(recordingID: id)
+    }
+
+    public func retryTranscription(for id: UUID) {
+        transcriptionService.retry(recordingID: id)
+    }
+
+    public func downloadModel(_ spec: WhisperModelSpec) {
+        Task {
+            _ = await downloadModelSync(spec)
+        }
+    }
+
+    public func cancelModelDownload(_ spec: WhisperModelSpec) {
+        modelManager.cancelDownload(modelID: spec.id)
+        modelDownloadProgress.removeValue(forKey: spec.id)
+    }
+
+    public func deleteModel(_ spec: WhisperModelSpec) {
+        do {
+            try modelManager.deleteModel(spec)
+            modelErrors.removeValue(forKey: spec.id)
+            refreshInstalledModels()
+        } catch {
+            modelErrors[spec.id] = error.localizedDescription
+        }
+    }
+
+    public func revealModelsFolder() {
+        try? modelManager.ensureModelsDirectory()
+        NSWorkspace.shared.activateFileViewerSelecting([modelManager.modelsDirectory])
+    }
+
+    public func exportTranscript(_ transcript: TranscriptDocument, title: String, format: TranscriptExportFormat) {
+        let safeTitle = sanitizedFileName(title)
+        let panel = NSSavePanel()
+        panel.title = "Export Transcript"
+        panel.nameFieldStringValue = "\(safeTitle).\(format.fileExtension)"
+        if let utType = UTType(filenameExtension: format.fileExtension) {
+            panel.allowedContentTypes = [utType]
+        }
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        do {
+            try TranscriptExporter.export(transcript, format: format, to: dest)
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        } catch {
+            addBanner(
+                ActiveBannerAlert(
+                    id: "transcript_export_error",
+                    severity: .error,
+                    message: "Transcript export failed: \(error.localizedDescription)"
+                )
+            )
+        }
+    }
+
+    @discardableResult
+    private func downloadModelSync(_ spec: WhisperModelSpec) async -> Bool {
+        guard modelDownloadProgress[spec.id] == nil else { return false }
+        modelErrors.removeValue(forKey: spec.id)
+        modelDownloadProgress[spec.id] = 0.0
+        do {
+            _ = try await modelManager.download(spec) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    self?.modelDownloadProgress[spec.id] = progress
+                }
+            }
+            modelDownloadProgress.removeValue(forKey: spec.id)
+            refreshInstalledModels()
+            return true
+        } catch {
+            modelDownloadProgress.removeValue(forKey: spec.id)
+            if (error as? ModelManagerError).map({
+                if case .downloadCancelled = $0 { return true }
+                return false
+            }) != true {
+                modelErrors[spec.id] = error.localizedDescription
+            }
+            refreshInstalledModels()
+            return false
         }
     }
 
@@ -499,6 +646,19 @@ public final class AppCoordinator: ObservableObject {
                 self?.selectedRecordingID = record.id
             }
         }
+
+        transcriptionService.$jobStates
+            .receive(on: RunLoop.main)
+            .sink { [weak self] states in
+                self?.transcriptionStates = states
+            }
+            .store(in: &cancellables)
+
+        transcriptionService.onTranscriptSaved = { [weak self] updatedRecord, document in
+            guard let self else { return }
+            self.transcripts[updatedRecord.id] = document
+            self.reloadRecordings()
+        }
     }
 
     private func handleHealthEvent(_ event: CaptureHealthEvent) {
@@ -582,6 +742,12 @@ public final class AppCoordinator: ObservableObject {
 
     private func syncPlaybackSelection() {
         playback.load(record: selectedRecording)
+        if let selected = selectedRecording,
+           selected.transcriptPath != nil,
+           transcripts[selected.id] == nil,
+           let loaded = try? store.loadTranscript(for: selected.id) {
+            transcripts[selected.id] = loaded
+        }
     }
 
     private func addBanner(_ banner: ActiveBannerAlert) {

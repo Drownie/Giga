@@ -1,6 +1,7 @@
 import SwiftUI
 
 import GigaCore
+import GigaTranscription
 
 public struct RecordingDetailView: View {
     public let record: RecordingRecord
@@ -32,8 +33,8 @@ public struct RecordingDetailView: View {
                     playbackSection
                 }
                 actionsSection
+                transcriptSection
                 diagnosticsSection
-                transcriptPlaceholderSection
             }
             .padding(20)
         }
@@ -269,22 +270,223 @@ public struct RecordingDetailView: View {
         }
     }
 
-    private var transcriptPlaceholderSection: some View {
-        GroupBox("Offline Transcription (Milestone 2)") {
-            HStack {
-                Image(systemName: "text.alignleft")
-                    .foregroundStyle(.secondary)
-                Text("Offline Whisper transcription (Metal + Large-v3-turbo Q8_0) will appear here in Milestone 2.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.vertical, 6)
-        }
+    private var transcriptSection: some View {
+        TranscriptSectionView(
+            record: record,
+            coordinator: coordinator,
+            playback: playback,
+            jobState: coordinator.transcriptionStates[record.id] ?? .idle,
+            transcript: coordinator.transcripts[record.id]
+        )
     }
 
     private func commitRename() {
         coordinator.renameRecording(id: record.id, to: editedTitle)
         isEditingTitle = false
+    }
+}
+
+private struct TranscriptSectionView: View {
+    let record: RecordingRecord
+    @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var playback: AudioPlaybackController
+    let jobState: TranscriptionJobState
+    let transcript: TranscriptDocument?
+
+    @State private var selectedLanguageMode: TranscriptionLanguageMode?
+
+    private var activeLanguageMode: TranscriptionLanguageMode {
+        selectedLanguageMode ?? coordinator.settings.transcriptionLanguageMode
+    }
+
+    var body: some View {
+        GroupBox("Offline Transcription (Whisper.cpp Metal)") {
+            VStack(alignment: .leading, spacing: 12) {
+                controlsRow
+                statusBanner
+                transcriptContent
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+        }
+    }
+
+    private var controlsRow: some View {
+        HStack(spacing: 10) {
+            Picker("Language", selection: Binding(
+                get: { activeLanguageMode },
+                set: { selectedLanguageMode = $0 }
+            )) {
+                ForEach(TranscriptionLanguageMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .frame(maxWidth: 230)
+            .disabled(jobState.isInFlight)
+
+            Button {
+                coordinator.startTranscription(for: record, languageMode: activeLanguageMode)
+            } label: {
+                Label(primaryButtonTitle, systemImage: "waveform.and.magnifyingglass")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(record.status != .ready || jobState.isInFlight || isDownloadingRequiredModels)
+
+            if let transcript {
+                Menu {
+                    ForEach(TranscriptExportFormat.allCases) { format in
+                        Button(format.displayName) {
+                            coordinator.exportTranscript(transcript, title: record.title, format: format)
+                        }
+                    }
+                } label: {
+                    Label("Export Transcript", systemImage: "square.and.arrow.up")
+                }
+            }
+
+            Spacer()
+        }
+    }
+
+    private var primaryButtonTitle: String {
+        if !coordinator.areRequiredTranscriptionModelsInstalled() {
+            return "Download Model & Transcribe"
+        }
+        return transcript == nil ? "Transcribe" : "Re-transcribe"
+    }
+
+    private var isDownloadingRequiredModels: Bool {
+        coordinator.modelDownloadProgress[coordinator.settings.selectedWhisperModelID] != nil
+            || coordinator.modelDownloadProgress[ModelCatalog.sileroVADv6_2_0.id] != nil
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        if let pct = coordinator.modelDownloadProgress[coordinator.settings.selectedWhisperModelID]
+            ?? coordinator.modelDownloadProgress[ModelCatalog.sileroVADv6_2_0.id] {
+            HStack(spacing: 10) {
+                ProgressView(value: pct, total: 1.0)
+                Text("Downloading model (\(Int((pct * 100).rounded()))%)...")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            switch jobState {
+            case .queued:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Queued for offline transcription...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { coordinator.cancelTranscription(for: record.id) }
+                        .controlSize(.small)
+                }
+            case .deferredForRecording:
+                HStack {
+                    Image(systemName: "pause.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text("Paused while active recording is in progress. Will resume automatically when recording stops.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { coordinator.cancelTranscription(for: record.id) }
+                        .controlSize(.small)
+                }
+            case .preparingAudio:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Converting audio to 16 kHz mono WAV (non-destructive)...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { coordinator.cancelTranscription(for: record.id) }
+                        .controlSize(.small)
+                }
+            case .transcribing(let progress):
+                HStack(spacing: 10) {
+                    ProgressView(value: progress, total: 1.0)
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(width: 40, alignment: .trailing)
+                    Button("Cancel") { coordinator.cancelTranscription(for: record.id) }
+                        .controlSize(.small)
+                }
+            case .cancelled:
+                HStack {
+                    Text("Transcription cancelled.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Retry") { coordinator.retryTranscription(for: record.id) }
+                        .controlSize(.small)
+                }
+            case .failed(let reason):
+                HStack {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Spacer()
+                    Button("Retry") { coordinator.retryTranscription(for: record.id) }
+                        .controlSize(.small)
+                }
+            case .idle, .completed:
+                EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var transcriptContent: some View {
+        if let transcript {
+            if transcript.segments.isEmpty {
+                Text("No speech detected in audio.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Model: \(transcript.modelId) • Languages: \(transcript.detectedLanguages.joined(separator: ", ")) • \(transcript.segments.count) segments")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Divider()
+
+                    ForEach(transcript.segments) { segment in
+                        Button {
+                            playback.seek(to: Double(segment.startMs) / 1000.0)
+                        } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(TimeFormatter.formatHMS(Double(segment.startMs) / 1000.0))
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 66, alignment: .leading)
+
+                                Text(segment.language.uppercased())
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.14))
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                                Text(segment.text)
+                                    .font(.callout)
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        } else if !jobState.isInFlight {
+            Text("Click Transcribe to generate an offline timestamped transcript (supports Indonesian, English, and mixed conversations).")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
     }
 }

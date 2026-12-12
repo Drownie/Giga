@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "GigaCore", targets: ["GigaCore"]),
         .library(name: "GigaCapture", targets: ["GigaCapture"]),
+        .library(name: "GigaTranscription", targets: ["GigaTranscription"]),
         .executable(name: "GigaApp", targets: ["GigaApp"]),
     ],
     targets: [
@@ -27,9 +28,17 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
             ]
         ),
+        .target(
+            name: "GigaTranscription",
+            dependencies: ["GigaCore"],
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("Foundation"),
+            ]
+        ),
         .executableTarget(
             name: "GigaApp",
-            dependencies: ["GigaCore", "GigaCapture"],
+            dependencies: ["GigaCore", "GigaCapture", "GigaTranscription"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
@@ -45,6 +54,10 @@ let package = Package(
         .testTarget(
             name: "GigaCaptureTests",
             dependencies: ["GigaCapture", "GigaCore"]
+        ),
+        .testTarget(
+            name: "GigaTranscriptionTests",
+            dependencies: ["GigaTranscription", "GigaCore"]
         ),
     ]
 )

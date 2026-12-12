@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 import GigaCapture
 import GigaCore
+import GigaTranscription
 
 public struct RecordingTabView: View {
     @ObservedObject public var coordinator: AppCoordinator
@@ -135,8 +136,11 @@ public struct RecordingTabView: View {
                 .padding()
             } else {
                 List(coordinator.recordings, selection: $coordinator.selectedRecordingID) { record in
-                    RecordingListRow(record: record)
-                        .tag(record.id)
+                    RecordingListRow(
+                        record: record,
+                        jobState: coordinator.transcriptionStates[record.id] ?? .idle
+                    )
+                    .tag(record.id)
                 }
                 .listStyle(.inset)
             }
@@ -224,6 +228,7 @@ public struct RecordingTabView: View {
 
 private struct RecordingListRow: View {
     let record: RecordingRecord
+    let jobState: TranscriptionJobState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -232,6 +237,18 @@ private struct RecordingListRow: View {
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
+                if case .transcribing(let progress) = jobState {
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.blue)
+                } else if jobState == .deferredForRecording {
+                    Image(systemName: "pause.circle")
+                        .foregroundStyle(.orange)
+                } else if record.transcriptPath != nil {
+                    Image(systemName: "text.alignleft")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if record.status == .finalizationFailed {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)

@@ -5,3 +5,5 @@ build/
 *.xcuserdata
 *.xcworkspace/xcuserdata/
 DerivedData/
+ThirdParty/whisper.cpp/
+

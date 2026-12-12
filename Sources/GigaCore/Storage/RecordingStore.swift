@@ -57,6 +57,10 @@ public final class RecordingStore: @unchecked Sendable {
         directory(for: id).appendingPathComponent("session.json")
     }
 
+    public func transcriptURL(for id: UUID) -> URL {
+        directory(for: id).appendingPathComponent("transcript.json")
+    }
+
     public func loadAll() throws -> [RecordingRecord] {
         try ensureRootDirectory()
         let contents = try fileManager.contentsOfDirectory(
@@ -104,6 +108,28 @@ public final class RecordingStore: @unchecked Sendable {
         let url = bundleDirectory.appendingPathComponent("session.json")
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? decoder.decode(SessionManifest.self, from: data)
+    }
+
+    @discardableResult
+    public func saveTranscript(_ transcript: TranscriptDocument) throws -> RecordingRecord {
+        let dir = directory(for: transcript.recordingId)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try encoder.encode(transcript)
+        try writeAtomically(data: data, to: transcriptURL(for: transcript.recordingId))
+
+        var record = try load(id: transcript.recordingId)
+        record.transcriptPath = "transcript.json"
+        record.updatedAt = Date()
+        record.totalSizeBytes = computeBundleSize(for: transcript.recordingId)
+        try save(record)
+        return record
+    }
+
+    public func loadTranscript(for id: UUID) throws -> TranscriptDocument? {
+        let url = transcriptURL(for: id)
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        let data = try Data(contentsOf: url)
+        return try decoder.decode(TranscriptDocument.self, from: data)
     }
 
     @discardableResult

@@ -2,6 +2,7 @@ import SwiftUI
 
 import GigaCapture
 import GigaCore
+import GigaTranscription
 
 public struct SettingsView: View {
     @ObservedObject public var coordinator: AppCoordinator
@@ -129,10 +130,120 @@ public struct SettingsView: View {
                     }
                 }
             }
+
+            Section("Offline Transcription (Whisper.cpp Metal)") {
+                Picker(
+                    "Default Language Mode",
+                    selection: Binding(
+                        get: { coordinator.settings.transcriptionLanguageMode },
+                        set: { value in
+                            var updated = coordinator.settings
+                            updated.transcriptionLanguageMode = value
+                            coordinator.updateSettings(updated)
+                        }
+                    )
+                ) {
+                    ForEach(TranscriptionLanguageMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+
+                Picker(
+                    "Mixed-Language Strategy",
+                    selection: Binding(
+                        get: { coordinator.settings.transcriptionStrategy },
+                        set: { value in
+                            var updated = coordinator.settings
+                            updated.transcriptionStrategy = value
+                            coordinator.updateSettings(updated)
+                        }
+                    )
+                ) {
+                    ForEach(TranscriptionStrategy.allCases) { strat in
+                        Text(strat.displayName).tag(strat)
+                    }
+                }
+
+                Picker(
+                    "Active Whisper Model",
+                    selection: Binding(
+                        get: { coordinator.settings.selectedWhisperModelID },
+                        set: { value in
+                            var updated = coordinator.settings
+                            updated.selectedWhisperModelID = value
+                            coordinator.updateSettings(updated)
+                        }
+                    )
+                ) {
+                    ForEach(ModelCatalog.whisperModels) { spec in
+                        Text(spec.displayName).tag(spec.id)
+                    }
+                }
+
+                ForEach(ModelCatalog.allModels) { spec in
+                    ModelRowView(spec: spec, coordinator: coordinator)
+                }
+
+                HStack {
+                    Text("Models Folder")
+                    Spacer()
+                    Button("Reveal in Finder") {
+                        coordinator.revealModelsFolder()
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .onAppear {
             coordinator.refreshEnvironmentState()
+            coordinator.refreshInstalledModels()
+        }
+    }
+}
+
+private struct ModelRowView: View {
+    let spec: WhisperModelSpec
+    @ObservedObject var coordinator: AppCoordinator
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(spec.displayName)
+                        .font(.subheadline.weight(.medium))
+                    Text("\(spec.summary) (\(TimeFormatter.formatByteCount(spec.expectedBytes)))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let progress = coordinator.modelDownloadProgress[spec.id] {
+                    ProgressView(value: progress, total: 1.0)
+                        .frame(width: 90)
+                    Button("Cancel") {
+                        coordinator.cancelModelDownload(spec)
+                    }
+                    .controlSize(.small)
+                } else if coordinator.installedModelIDs.contains(spec.id) {
+                    Text("Installed")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.green)
+                    Button("Delete", role: .destructive) {
+                        coordinator.deleteModel(spec)
+                    }
+                    .controlSize(.small)
+                } else {
+                    Button("Download") {
+                        coordinator.downloadModel(spec)
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            if let err = coordinator.modelErrors[spec.id] {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
         }
     }
 }
