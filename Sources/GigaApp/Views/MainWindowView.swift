@@ -9,11 +9,17 @@ public struct MainWindowView: View {
 
     public var body: some View {
         NavigationSplitView {
-            List(GigaTab.allCases, selection: $coordinator.selectedTab) { tab in
-                Label(tab.rawValue, systemImage: tab == .recording ? "waveform.circle" : "gearshape")
+            VStack(alignment: .leading, spacing: 16) {
+                Label("Giga", systemImage: "waveform")
+                    .font(.title.weight(.bold))
+                    .padding(.leading, 16)
+                    .padding(.top, 16)
+                List(GigaTab.allCases, selection: $coordinator.selectedTab) { tab in
+                Label(tab == .recording ? "Recordings" : "Settings", systemImage: tab == .recording ? "waveform.circle" : "gearshape")
                     .tag(tab)
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 230)
+            }
+            .navigationSplitViewColumnWidth(min: 132, ideal: 150, max: 180)
         } detail: {
             switch coordinator.selectedTab {
             case .recording:

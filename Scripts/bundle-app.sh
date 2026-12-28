@@ -34,6 +34,7 @@ chmod +x "${MACOS_DIR}/GigaApp"
 cp "${WORKER_BIN}" "${HELPERS_DIR}/GigaWhisperWorker"
 chmod +x "${HELPERS_DIR}/GigaWhisperWorker"
 cp "${ROOT_DIR}/Config/Info.plist" "${CONTENTS_DIR}/Info.plist"
+cp "${ROOT_DIR}/Assets/Giga.icns" "${RESOURCES_DIR}/Giga.icns"
 
 SIGN_IDENTITY="${GIGA_SIGN_IDENTITY:--}"
 echo "Signing Giga.app and embedded GigaWhisperWorker with identity '${SIGN_IDENTITY}'..."

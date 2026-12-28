@@ -8,6 +8,8 @@ public struct RecordingDetailView: View {
     @ObservedObject public var coordinator: AppCoordinator
     @ObservedObject public var playback: AudioPlaybackController
 
+    private let recordButton: AnyView
+
     @State private var isEditingTitle = false
     @State private var editedTitle = ""
     @State private var showDeleteConfirmation = false
@@ -15,8 +17,10 @@ public struct RecordingDetailView: View {
     public init(
         record: RecordingRecord,
         coordinator: AppCoordinator,
-        playback: AudioPlaybackController
+        playback: AudioPlaybackController,
+        recordButton: AnyView = AnyView(EmptyView())
     ) {
+        self.recordButton = recordButton
         self.record = record
         self.coordinator = coordinator
         self.playback = playback
@@ -32,9 +36,9 @@ public struct RecordingDetailView: View {
                 } else {
                     playbackSection
                 }
-                actionsSection
+                Divider()
                 transcriptSection
-                diagnosticsSection
+                DisclosureGroup("Audio & Capture Details") { diagnosticsSection }
             }
             .padding(20)
         }
@@ -68,37 +72,18 @@ public struct RecordingDetailView: View {
                     Button("Cancel") { isEditingTitle = false }
                 }
             } else {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .center) {
                     Text(record.title)
-                        .font(.title2.weight(.semibold))
-                    Button {
-                        editedTitle = record.title
-                        isEditingTitle = true
-                    } label: {
-                        Image(systemName: "pencil")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Rename recording")
+                        .font(.title.weight(.bold))
+                    Spacer()
+                    if coordinator.captureState == .idle { recordButton }
+                    actionsSection
+
                 }
             }
 
-            HStack(spacing: 12) {
-                Label(record.createdAt.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                Label(TimeFormatter.formatHMS(record.durationSeconds), systemImage: "clock")
-                Label(TimeFormatter.formatByteCount(record.totalSizeBytes), systemImage: "internaldrive")
-                Label(record.origin == .recorded ? "Recorded" : "Imported", systemImage: record.origin == .recorded ? "mic" : "square.and.arrow.down")
-                if record.wasRecovered {
-                    Text("Recovered")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.orange.opacity(0.2))
-                        .foregroundStyle(.orange)
-                        .clipShape(Capsule())
-                }
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            Text("\(record.createdAt.formatted(date: .abbreviated, time: .shortened))   ·   \(TimeFormatter.formatShort(record.durationSeconds))")
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -122,10 +107,34 @@ public struct RecordingDetailView: View {
 
     private var playbackSection: some View {
         VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Button {
+                    playback.togglePlayPause()
+                } label: {
+                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                        .frame(width: 40, height: 40)
+                        .background(.quaternary, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(playback.duration <= 0)
+                .help(playback.isPlaying ? "Pause playback" : "Play recording")
+                .accessibilityLabel(playback.isPlaying ? "Pause playback" : "Play recording")
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(TimeFormatter.formatShort(playback.currentTime)) / \(TimeFormatter.formatShort(playback.duration))")
+                        .monospacedDigit()
+                        .fixedSize()
+                Slider(
+                    value: Binding(
+                        get: { playback.currentTime },
+                        set: { playback.seek(to: $0) }
+                    ),
+                    in: 0...max(0.01, playback.duration)
+                )
+
+                }
+            }
             HStack {
-                Text("Playback")
-                    .font(.headline)
-                Spacer()
                 if playback.availableTracks.count > 1 {
                     Picker("Track", selection: Binding(
                         get: { playback.selectedTrack },
@@ -135,44 +144,17 @@ public struct RecordingDetailView: View {
                             Text(track.rawValue).tag(track)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 320)
+                    .pickerStyle(.menu)
+                    .fixedSize()
                 }
-            }
-
-            HStack(spacing: 12) {
-                Button {
-                    playback.togglePlayPause()
-                } label: {
-                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(playback.duration <= 0)
-
-                Text(TimeFormatter.formatHMS(playback.currentTime))
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
-
-                Slider(
-                    value: Binding(
-                        get: { playback.currentTime },
-                        set: { playback.seek(to: $0) }
-                    ),
-                    in: 0...max(0.01, playback.duration)
-                )
-
-                Text(TimeFormatter.formatHMS(playback.duration))
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
-
+                Spacer()
                 Picker("Speed", selection: $playback.playbackRate) {
                     Text("1.0x").tag(Float(1.0))
                     Text("1.25x").tag(Float(1.25))
                     Text("1.5x").tag(Float(1.5))
                     Text("2.0x").tag(Float(2.0))
                 }
-                .frame(width: 80)
+                .fixedSize()
             }
 
             if let error = playback.playbackError {
@@ -181,13 +163,11 @@ public struct RecordingDetailView: View {
                     .foregroundStyle(.red)
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+
     }
 
     private var actionsSection: some View {
-        HStack(spacing: 10) {
+        Menu {
             Menu {
                 if record.origin == .recorded {
                     Button("Mixed Audio (.m4a)") {
@@ -221,19 +201,23 @@ public struct RecordingDetailView: View {
                 Label("Rename", systemImage: "pencil")
             }
 
-            Spacer()
-
+            Divider()
             Button(role: .destructive) {
                 showDeleteConfirmation = true
             } label: {
                 Label("Delete", systemImage: "trash")
             }
-        }
+        } label: { Image(systemName: "ellipsis.circle") }
+        .fixedSize()
+        .accessibilityLabel("Recording actions")
     }
 
     private var diagnosticsSection: some View {
-        GroupBox("Audio & Capture Details") {
+        Group {
             VStack(alignment: .leading, spacing: 6) {
+                LabeledContent("Size", value: TimeFormatter.formatByteCount(record.totalSizeBytes))
+                LabeledContent("Source", value: record.origin == .recorded ? "Recorded" : "Imported")
+                if record.wasRecovered { Text("Recovered recording") }
                 LabeledContent("Format", value: record.tracks.formatDescription)
                 LabeledContent("Sample Rate", value: "\(record.tracks.sampleRate) Hz")
                 if record.origin == .recorded {
@@ -300,19 +284,19 @@ private struct TranscriptSectionView: View {
     }
 
     var body: some View {
-        GroupBox("Offline Transcription (Whisper.cpp Metal)") {
-            VStack(alignment: .leading, spacing: 12) {
-                controlsRow
-                statusBanner
-                transcriptContent
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
-        }
-    }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Transcript").font(.title.weight(.bold))
+                Spacer()
+                Button {
+                    coordinator.startTranscription(for: record, languageMode: activeLanguageMode)
+                } label: {
+                    Label(primaryButtonTitle, systemImage: "waveform.and.magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .disabled(record.status != .ready || jobState.isInFlight || isDownloadingRequiredModels)
 
-    private var controlsRow: some View {
-        HStack(spacing: 10) {
+                Menu {
             Picker("Language", selection: Binding(
                 get: { activeLanguageMode },
                 set: { selectedLanguageMode = $0 }
@@ -321,30 +305,27 @@ private struct TranscriptSectionView: View {
                     Text(mode.displayName).tag(mode)
                 }
             }
-            .frame(maxWidth: 230)
+
             .disabled(jobState.isInFlight)
 
-            Button {
-                coordinator.startTranscription(for: record, languageMode: activeLanguageMode)
-            } label: {
-                Label(primaryButtonTitle, systemImage: "waveform.and.magnifyingglass")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(record.status != .ready || jobState.isInFlight || isDownloadingRequiredModels)
-
-            if let transcript {
-                Menu {
-                    ForEach(TranscriptExportFormat.allCases) { format in
-                        Button(format.displayName) {
-                            coordinator.exportTranscript(transcript, title: record.title, format: format)
+                if let transcript {
+                    Menu {
+                        ForEach(TranscriptExportFormat.allCases) { format in
+                            Button(format.displayName) {
+                                coordinator.exportTranscript(transcript, title: record.title, format: format)
+                            }
                         }
+                    } label: {
+                        Label("Export Transcript", systemImage: "square.and.arrow.up")
                     }
-                } label: {
-                    Label("Export Transcript", systemImage: "square.and.arrow.up")
                 }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Transcript options")
             }
-
-            Spacer()
+            statusBanner
+            transcriptContent
         }
     }
 
@@ -458,10 +439,12 @@ private struct TranscriptSectionView: View {
                             playback.seek(to: Double(segment.startMs) / 1000.0)
                         } label: {
                             HStack(alignment: .top, spacing: 10) {
-                                Text(TimeFormatter.formatHMS(Double(segment.startMs) / 1000.0))
+                                Text(TimeFormatter.formatShort(Double(segment.startMs) / 1000.0))
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 66, alignment: .leading)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
 
                                 Text(segment.language.uppercased())
                                     .font(.caption2.weight(.semibold))
@@ -471,7 +454,7 @@ private struct TranscriptSectionView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
 
                                 Text(segment.text)
-                                    .font(.callout)
+                                    .font(.body)
                                     .foregroundStyle(.primary)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)

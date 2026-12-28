@@ -95,6 +95,9 @@ public final class MenuBarController: NSObject {
     private func updateStatusButton() {
         guard let button = statusItem.button else { return }
         button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        // The status bar chooses its foreground for the menu bar's actual background,
+        // which can differ from the application's light or dark appearance.
+        button.contentTintColor = nil
         let formatted = TimeFormatter.formatHMS(coordinator.elapsedSeconds)
 
         switch coordinator.captureState {
@@ -102,26 +105,20 @@ public final class MenuBarController: NSObject {
             let hasAlert = coordinator.banners.contains { $0.severity != .info }
             if hasAlert {
                 button.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Giga Warning")
-                button.image?.isTemplate = false
-                button.contentTintColor = .systemOrange
             } else {
                 button.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Giga")
-                button.image?.isTemplate = true
-                button.contentTintColor = nil
             }
             button.title = ""
-        case .recording:
-            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Recording")
-            button.contentTintColor = .systemRed
-            button.title = " \(formatted)"
-        case .paused:
-            button.image = NSImage(systemSymbolName: "pause.circle.fill", accessibilityDescription: "Paused")
-            button.contentTintColor = .systemOrange
-            button.title = " \(formatted)"
+            button.image?.isTemplate = true
+        case .recording, .paused:
+            let paused = coordinator.captureState == .paused
+            button.title = ""
+            button.image = RecordingTimerBadge.image(time: formatted, paused: paused)
+            button.image?.accessibilityDescription = "\(paused ? "Paused" : "Recording"), \(formatted)"
         case .finalizing:
             button.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: "Saving")
-            button.contentTintColor = .labelColor
             button.title = " Saving..."
+            button.image?.isTemplate = true
         }
     }
 

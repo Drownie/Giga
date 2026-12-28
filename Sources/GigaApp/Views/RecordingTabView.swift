@@ -7,6 +7,7 @@ import GigaTranscription
 
 public struct RecordingTabView: View {
     @ObservedObject public var coordinator: AppCoordinator
+    @State private var search = ""
     @State private var isDropTargeted = false
 
     public init(coordinator: AppCoordinator) {
@@ -15,57 +16,58 @@ public struct RecordingTabView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            captureControlBar
-            Divider()
+            if coordinator.captureState != .idle {
+                captureControlBar
+                Divider()
+            }
             bannersSection
             contentSplitView
         }
     }
 
     private var captureControlBar: some View {
-        HStack(spacing: 14) {
-            statusPill
-            Text(TimeFormatter.formatHMS(coordinator.elapsedSeconds))
-                .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                .foregroundStyle(coordinator.captureState == .idle ? .secondary : .primary)
-
-            if coordinator.captureState == .recording || coordinator.captureState == .paused {
-                levelMeters
-            }
-
-            Spacer()
-
-            Button {
-                coordinator.toggleStartStop()
-            } label: {
-                Label(startStopLabel, systemImage: startStopIcon)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(coordinator.captureState == .idle ? .red : .accentColor)
-            .disabled(coordinator.captureState == .finalizing)
-
-            if coordinator.captureState == .recording || coordinator.captureState == .paused {
-                Button {
-                    coordinator.togglePauseResume()
-                } label: {
-                    Label(
-                        coordinator.captureState == .paused ? "Resume" : "Pause",
-                        systemImage: coordinator.captureState == .paused ? "play.fill" : "pause.fill"
-                    )
+        HStack(spacing: 12) {
+                statusPill
+                if coordinator.captureState != .idle {
+                    Text(TimeFormatter.formatHMS(coordinator.elapsedSeconds))
+                    .font(.system(size: 24, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel("Elapsed time")
+                    .accessibilityValue(TimeFormatter.formatHMS(coordinator.elapsedSeconds))
                 }
-                .buttonStyle(.bordered)
-            }
+                if coordinator.captureState == .recording || coordinator.captureState == .paused {
+                    levelMeters
+                }
+                Spacer(minLength: 8)
+                captureButton
 
-            Button {
-                coordinator.importAudioWithPanel()
-            } label: {
-                Label("Import Audio", systemImage: "square.and.arrow.down")
-            }
-            .buttonStyle(.bordered)
+                if coordinator.captureState == .recording || coordinator.captureState == .paused {
+                    Button {
+                        coordinator.togglePauseResume()
+                    } label: {
+                        Label(
+                            coordinator.captureState == .paused ? "Resume" : "Pause",
+                            systemImage: coordinator.captureState == .paused ? "play.fill" : "pause.fill"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                }
+
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var captureButton: some View {
+        Button {
+            coordinator.toggleStartStop()
+        } label: {
+            Label(startStopLabel, systemImage: startStopIcon)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(coordinator.captureState == .idle ? .red : .accentColor)
+        .disabled(coordinator.captureState == .finalizing)
     }
 
     private var statusPill: some View {
@@ -111,15 +113,34 @@ public struct RecordingTabView: View {
     private var contentSplitView: some View {
         HSplitView {
             recordingsListPane
-                .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+                .frame(minWidth: 200, idealWidth: 232, maxWidth: 270)
 
-            detailPane
+            VStack { detailPane }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private var recordingsListPane: some View {
-        Group {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Recordings")
+                    .font(.title2.weight(.bold))
+                Spacer()
+                Menu {
+                    Button("Import Audio…") { coordinator.importAudioWithPanel() }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuIndicator(.hidden)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("Library actions")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            TextField("Search recordings", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            Divider()
             if coordinator.recordings.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "waveform")
@@ -135,7 +156,7 @@ public struct RecordingTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding()
             } else {
-                List(coordinator.recordings, selection: $coordinator.selectedRecordingID) { record in
+                List(coordinator.recordings.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }, selection: $coordinator.selectedRecordingID) { record in
                     RecordingListRow(
                         record: record,
                         jobState: coordinator.transcriptionStates[record.id] ?? .idle
@@ -163,7 +184,8 @@ public struct RecordingTabView: View {
             RecordingDetailView(
                 record: selected,
                 coordinator: coordinator,
-                playback: coordinator.playback
+                playback: coordinator.playback,
+                recordButton: AnyView(captureButton)
             )
         } else {
             ContentUnavailableView(
@@ -171,6 +193,7 @@ public struct RecordingTabView: View {
                 systemImage: "waveform.circle",
                 description: Text("Choose a recording from the list or import an audio file.")
             )
+            if coordinator.captureState == .idle { captureButton.padding() }
         }
     }
 
@@ -318,6 +341,8 @@ private struct BannerRow: View {
                     .font(.caption2)
             }
             .buttonStyle(.borderless)
+            .help("Dismiss notification")
+            .accessibilityLabel("Dismiss notification")
         }
         .padding(8)
         .background(tintColor.opacity(0.1))

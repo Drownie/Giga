@@ -8,6 +8,8 @@
 	<string>Giga</string>
 	<key>CFBundleExecutable</key>
 	<string>GigaApp</string>
+	<key>CFBundleIconFile</key>
+	<string>Giga.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.giga.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -26,11 +28,11 @@
 	<string>14.2</string>
 	<key>LSUIElement</key>
 	<false/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Giga needs System Audio Recording access to capture audio playing on your Mac without recording your screen.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Giga needs microphone access to record your voice alongside system audio.</string>
-	<key>NSAudioCaptureUsageDescription</key>
-	<string>Giga needs System Audio Recording access to capture audio playing on your Mac without recording your screen.</string>
 </dict>
 </plist>
